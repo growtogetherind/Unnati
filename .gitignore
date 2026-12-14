@@ -1,0 +1,19 @@
+# Dependencies & Build
+node_modules/
+functions/node_modules/
+dist/
+.firebase/
+
+# Environment & Secrets (NEVER commit these)
+.env
+.env.local
+functions/.env
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+
+# Logs
+firebase-debug.log
+firebase-debug.*.log
+npm-debug.log*

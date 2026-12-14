@@ -1,0 +1,737 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users/{uid}
+    // Fields:
+    //   - uid: string (required, immutable, == uid)
+    //   - name: string (required, 1..100 chars)
+    //   - email: string (required, valid email, <= 200 chars)
+    //   - phone: string (optional, <= 30 chars)
+    //   - role: string (required, 'student' | 'consultant' | 'admin'; client create only 'student' | 'consultant' except verified bootstrap admin; immutable for non-admin except verified bootstrap admin setting own role to 'admin')
+    //   - photoURL: string (optional, <= 1000 chars, empty or valid http(s) URL)
+    //   - education: string (optional, <= 300 chars)
+    //   - skills: list (optional, <= 30 items)
+    //   - experience: string (optional, <= 1000 chars)
+    //   - careerInterests: list (optional, <= 30 items)
+    //   - resumeUrl: string (optional, <= 1000 chars, empty or valid http(s) URL)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: consultants/{consultantId}
+    // Fields:
+    //   - id: string (optional, <= 128 chars, used in admin catalog seed)
+    //   - userId: string (required, immutable, == consultantId for self-registered)
+    //   - name: string (required, 1..100 chars)
+    //   - email: string (required, valid email, <= 200 chars)
+    //   - headline: string (optional, <= 200 chars)
+    //   - bio: string (optional, <= 3000 chars)
+    //   - expertise: list (optional, <= 25 items)
+    //   - qualifications: string (optional, <= 300 chars)
+    //   - experienceYears: number (optional, 0..70)
+    //   - company: string (optional, <= 150 chars)
+    //   - photoURL: string (optional, <= 1000 chars, empty or valid http(s) URL)
+    //   - pricePer30Min: number (required, 0..100000)
+    //   - pricePer45Min: number (required, 0..100000)
+    //   - pricePer60Min: number (required, 0..100000)
+    //   - rating: number (required, 0..5, immutable for non-admin)
+    //   - reviewCount: number (required, >= 0, immutable for non-admin)
+    //   - totalSessions: number (required, >= 0, immutable for non-admin)
+    //   - approvalStatus: string (required, 'pending' | 'approved' | 'rejected', immutable for non-admin)
+    //   - isActive: bool (required, immutable for non-admin)
+    //   - languages: list (optional, <= 15 items)
+    //   - workingHours: map (optional, keys: start, end, days)
+    //   - createdAt: timestamp (optional, immutable if present)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: services/{serviceId}
+    // Fields:
+    //   - id: string (optional, <= 128 chars)
+    //   - slug: string (optional, <= 128 chars)
+    //   - title: string (required, 1..150 chars)
+    //   - shortDesc: string (optional, <= 500 chars)
+    //   - basePrice: number (required, 0..100000)
+    //   - durations: list (optional, <= 10 items)
+    //   - highlights: list (optional, <= 20 items)
+    //   - route: string (optional, <= 200 chars)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: availability/{slotDocId}
+    // Fields:
+    //   - consultantId: string (required, immutable)
+    //   - date: string (required, 1..20 chars, YYYY-MM-DD)
+    //   - slots: list (required, <= 48 items)
+    //   - updatedAt: timestamp (required)
+    //
+    // Collection: bookings/{bookingId} (Created via Cloud Functions Admin SDK or Admin; deleted only via Cloud Functions Admin SDK)
+    // Fields:
+    //   - studentId, studentName, studentEmail, consultantId, consultantName,
+    //     serviceId, serviceTitle, duration, date, timeSlot, notes, resumeUrl,
+    //     amount, currency, razorpayOrderId, razorpayPaymentId, status,
+    //     meetingLink, reportId, refundReason, createdAt, updatedAt
+    //
+    // Collection: payments/{paymentId} (Read-only for student, consultant, admin; Admin SDK writes only)
+    // Collection: slotLocks/{lockId} (Denied for all client access; Admin SDK only)
+    //
+    // Collection: reviews/{reviewId}
+    // Fields:
+    //   - bookingId: string (required, <= 128 chars)
+    //   - consultantId: string (required, <= 128 chars)
+    //   - studentId: string (required, immutable, == request.auth.uid on create)
+    //   - studentName: string (required, 1..100 chars)
+    //   - rating: number (required, 1..5)
+    //   - comment: string (optional, <= 2000 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //
+    // Collection: notifications/{notifId}
+    // Fields (system notification or contact_inquiry):
+    //   - userId: string (required, <= 128 chars)
+    //   - type: string (required, <= 50 chars)
+    //   - title: string (optional, <= 200 chars)
+    //   - message: string (required, 1..3000 chars)
+    //   - name: string (optional/required for contact_inquiry, <= 100 chars)
+    //   - email: string (optional/required for contact_inquiry, valid email)
+    //   - subject: string (optional, <= 200 chars)
+    //   - read: bool (required)
+    //   - createdAt: timestamp (required, immutable)
+    //
+    // Collection: consultationReports/{reportId}
+    // Fields:
+    //   - bookingId: string (optional, immutable, <= 128 chars)
+    //   - studentId: string (required, immutable, <= 128 chars)
+    //   - consultantId: string (required, immutable, == request.auth.uid on create)
+    //   - consultantName: string (required, 1..100 chars)
+    //   - title: string (required, 1..200 chars)
+    //   - overallScore: number (required, 0..100)
+    //   - strengths: string (required, 1..3000 chars)
+    //   - improvements: string (required, 1..3000 chars)
+    //   - actionPlan: string (required, 1..5000 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: refundRequests/{refundId}
+    // Fields:
+    //   - bookingId: string (required, immutable, <= 128 chars)
+    //   - studentId: string (required, immutable, == request.auth.uid on create)
+    //   - studentName: string (required, 1..100 chars)
+    //   - amount: number (required, immutable, >= 0)
+    //   - reason: string (required, immutable, 1..1000 chars)
+    //   - status: string (required, 'pending' | 'approved' | 'rejected')
+    //   - createdAt: timestamp (required, immutable)
+    //   - processedBy: string (optional, <= 128 chars)
+    //   - processedAt: timestamp (optional)
+    //
+    // Collection: coupons/{couponCode}
+    // Fields:
+    //   - code: string (required, 2..32 chars)
+    //   - discountType: string (required, 'percent' | 'flat')
+    //   - value: number (required, > 0)
+    //   - isActive: bool (required)
+    //   - maxUses: int (required, >= 0)
+    //   - usedCount: int (required, >= 0)
+    //   - createdAt: timestamp (optional, immutable if present)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: payouts/{payoutId}
+    // Fields:
+    //   - consultantId: string (required, immutable, 1..128 chars)
+    //   - consultantName: string (optional, 1..100 chars)
+    //   - grossAmount: number (optional, >= 0)
+    //   - platformFee: number (optional, >= 0)
+    //   - netPayout: number (required, > 0)
+    //   - referenceId: string (optional, <= 128 chars)
+    //   - status: string (required, 'paid' | 'pending')
+    //   - processedBy: string (optional, 1..128 chars)
+    //   - createdAt: timestamp (optional, immutable if present)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: studentMaterials/{materialId}
+    // Fields:
+    //   - studentId: string (required, immutable, 1..128 chars)
+    //   - studentName: string (optional, 0..128 chars)
+    //   - title: string (required, 1..200 chars)
+    //   - notes: string (optional, 0..2000 chars)
+    //   - fileUrl: string (required, valid http(s) URL, 1..1000 chars)
+    //   - createdAt: timestamp (required, immutable)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isConsultantOrAdmin() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'consultant'];
+    }
+
+    function isBootstrapAdmin() {
+      return isAuthenticated() &&
+        request.auth.token.email == 'krishnashinde9898@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 200 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 1000 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalUrl(field) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() <= 1000 &&
+         (request.resource.data[field] == '' ||
+          request.resource.data[field].matches("^https://.*") ||
+          request.resource.data[field].matches("^http://.*")));
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalList(field, maxSize) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is list &&
+         request.resource.data[field].size() <= maxSize);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields([
+          'uid', 'name', 'email', 'phone', 'role', 'photoURL',
+          'education', 'skills', 'experience', 'careerInterests',
+          'resumeUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['uid', 'name', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidEmail(data.email) &&
+        data.role in ['student', 'consultant', 'admin'] &&
+        isValidOptionalString('phone', 0, 30) &&
+        isValidOptionalUrl('photoURL') &&
+        isValidOptionalString('education', 0, 300) &&
+        isValidOptionalList('skills', 30) &&
+        isValidOptionalString('experience', 0, 1000) &&
+        isValidOptionalList('careerInterests', 30) &&
+        isValidOptionalUrl('resumeUrl') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConsultant(data) {
+      return hasOnlyAllowedFields([
+          'id', 'userId', 'name', 'email', 'headline', 'bio', 'expertise',
+          'qualifications', 'experienceYears', 'company', 'photoURL',
+          'pricePer30Min', 'pricePer45Min', 'pricePer60Min',
+          'rating', 'reviewCount', 'totalSessions',
+          'approvalStatus', 'isActive', 'languages', 'workingHours',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'userId', 'name', 'email', 'pricePer30Min', 'pricePer45Min',
+          'pricePer60Min', 'rating', 'reviewCount', 'totalSessions',
+          'approvalStatus', 'isActive', 'updatedAt'
+        ]) &&
+        isValidOptionalString('id', 1, 128) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidEmail(data.email) &&
+        isValidOptionalString('headline', 0, 200) &&
+        isValidOptionalString('bio', 0, 3000) &&
+        isValidOptionalList('expertise', 25) &&
+        isValidOptionalString('qualifications', 0, 300) &&
+        (!('experienceYears' in data) || (data.experienceYears is number && data.experienceYears >= 0 && data.experienceYears <= 70)) &&
+        isValidOptionalString('company', 0, 150) &&
+        isValidOptionalUrl('photoURL') &&
+        data.pricePer30Min is number && data.pricePer30Min >= 0 && data.pricePer30Min <= 100000 &&
+        data.pricePer45Min is number && data.pricePer45Min >= 0 && data.pricePer45Min <= 100000 &&
+        data.pricePer60Min is number && data.pricePer60Min >= 0 && data.pricePer60Min <= 100000 &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.reviewCount is number && data.reviewCount >= 0 &&
+        data.totalSessions is number && data.totalSessions >= 0 &&
+        data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+        data.isActive is bool &&
+        isValidOptionalList('languages', 15) &&
+        (!('workingHours' in data) || (data.workingHours is map && data.workingHours.keys().hasOnly(['start', 'end', 'days']))) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return hasOnlyAllowedFields([
+          'id', 'slug', 'title', 'shortDesc', 'basePrice',
+          'durations', 'highlights', 'route', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['title', 'basePrice', 'updatedAt']) &&
+        isValidOptionalString('id', 1, 128) &&
+        isValidOptionalString('slug', 1, 128) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        isValidOptionalString('shortDesc', 0, 500) &&
+        data.basePrice is number && data.basePrice >= 0 && data.basePrice <= 100000 &&
+        isValidOptionalList('durations', 10) &&
+        isValidOptionalList('highlights', 20) &&
+        isValidOptionalString('route', 0, 200) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAvailability(data) {
+      return hasOnlyAllowedFields(['consultantId', 'date', 'slots', 'updatedAt']) &&
+        hasRequiredFields(['consultantId', 'date', 'slots', 'updatedAt']) &&
+        data.consultantId is string && data.consultantId.size() >= 1 && data.consultantId.size() <= 128 &&
+        data.date is string && data.date.matches("^\\d{4}-\\d{2}-\\d{2}$") &&
+        data.slots is list && data.slots.size() <= 48 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return hasOnlyAllowedFields([
+          'studentId', 'studentName', 'studentEmail',
+          'consultantId', 'consultantName', 'serviceId', 'serviceTitle',
+          'duration', 'date', 'timeSlot', 'notes', 'resumeUrl',
+          'amount', 'currency', 'razorpayOrderId', 'razorpayPaymentId',
+          'status', 'meetingLink', 'reportId', 'refundReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'studentId', 'consultantId', 'serviceId', 'duration',
+          'date', 'timeSlot', 'amount', 'currency', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        data.consultantId is string && data.consultantId.size() >= 1 && data.consultantId.size() <= 128 &&
+        data.status in ['Pending Payment', 'Confirmed', 'Completed', 'Cancelled', 'Refund Requested'] &&
+        data.amount is number && data.amount >= 0 &&
+        isValidOptionalString('reportId', 1, 128) &&
+        isValidOptionalString('refundReason', 1, 1000) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return hasOnlyAllowedFields([
+          'bookingId', 'consultantId', 'studentId', 'studentName',
+          'rating', 'comment', 'createdAt'
+        ]) &&
+        hasRequiredFields(['bookingId', 'consultantId', 'studentId', 'studentName', 'rating', 'createdAt']) &&
+        data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 &&
+        data.consultantId is string && data.consultantId.size() >= 1 && data.consultantId.size() <= 128 &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        isValidOptionalString('comment', 0, 2000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidContactInquiry(data) {
+      return hasOnlyAllowedFields([
+          'type', 'userId', 'name', 'email', 'subject', 'message', 'read', 'createdAt'
+        ]) &&
+        hasRequiredFields(['type', 'userId', 'name', 'email', 'message', 'read', 'createdAt']) &&
+        data.type == 'contact_inquiry' &&
+        data.userId == 'admin' &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        isValidEmail(data.email) &&
+        isValidOptionalString('subject', 0, 200) &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 3000 &&
+        data.read == false &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return hasOnlyAllowedFields([
+          'type', 'userId', 'title', 'message', 'name', 'email', 'subject', 'read', 'createdAt'
+        ]) &&
+        hasRequiredFields(['type', 'userId', 'message', 'read', 'createdAt']) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 50 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        isValidOptionalString('title', 0, 200) &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 3000 &&
+        isValidOptionalString('name', 1, 100) &&
+        (!('email' in data) || isValidEmail(data.email)) &&
+        isValidOptionalString('subject', 0, 200) &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConsultationReport(data) {
+      return hasOnlyAllowedFields([
+          'bookingId', 'studentId', 'consultantId', 'consultantName',
+          'title', 'overallScore', 'strengths', 'improvements', 'actionPlan',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'studentId', 'consultantId', 'consultantName',
+          'title', 'overallScore', 'strengths', 'improvements', 'actionPlan', 'createdAt'
+        ]) &&
+        isValidOptionalString('bookingId', 0, 128) &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        data.consultantId is string && data.consultantId.size() >= 1 && data.consultantId.size() <= 128 &&
+        data.consultantName is string && data.consultantName.size() >= 1 && data.consultantName.size() <= 100 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100 &&
+        data.strengths is string && data.strengths.size() >= 1 && data.strengths.size() <= 3000 &&
+        data.improvements is string && data.improvements.size() >= 1 && data.improvements.size() <= 3000 &&
+        data.actionPlan is string && data.actionPlan.size() >= 1 && data.actionPlan.size() <= 5000 &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidRefundRequest(data) {
+      return hasOnlyAllowedFields([
+          'bookingId', 'studentId', 'studentName', 'amount', 'reason',
+          'status', 'createdAt', 'processedBy', 'processedAt'
+        ]) &&
+        hasRequiredFields([
+          'bookingId', 'studentId', 'studentName', 'amount', 'reason', 'status', 'createdAt'
+        ]) &&
+        data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 100 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 1000 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is timestamp &&
+        isValidOptionalString('processedBy', 1, 128) &&
+        (!('processedAt' in data) || data.processedAt is timestamp);
+    }
+
+    function isValidCoupon(data) {
+      return hasOnlyAllowedFields([
+          'code', 'discountType', 'value', 'isActive',
+          'maxUses', 'usedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['code', 'discountType', 'value', 'isActive', 'maxUses', 'usedCount']) &&
+        data.code is string && data.code.size() >= 2 && data.code.size() <= 32 &&
+        data.discountType in ['percent', 'flat'] &&
+        data.value is number && data.value > 0 && data.value <= 1000000 &&
+        data.isActive is bool &&
+        data.maxUses is int && data.maxUses >= 0 &&
+        data.usedCount is int && data.usedCount >= 0 &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPayout(data) {
+      return hasOnlyAllowedFields([
+          'consultantId', 'consultantName', 'grossAmount', 'platformFee',
+          'netPayout', 'referenceId', 'status', 'processedBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(['consultantId', 'netPayout', 'status']) &&
+        data.consultantId is string && data.consultantId.size() >= 1 && data.consultantId.size() <= 128 &&
+        isValidOptionalString('consultantName', 1, 100) &&
+        (!('grossAmount' in data) || (data.grossAmount is number && data.grossAmount >= 0 && data.grossAmount <= 10000000)) &&
+        (!('platformFee' in data) || (data.platformFee is number && data.platformFee >= 0 && data.platformFee <= 10000000)) &&
+        data.netPayout is number && data.netPayout > 0 && data.netPayout <= 10000000 &&
+        isValidOptionalString('referenceId', 0, 128) &&
+        data.status in ['paid', 'pending'] &&
+        isValidOptionalString('processedBy', 1, 128) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidStudentMaterial(data) {
+      return hasOnlyAllowedFields([
+          'studentId', 'studentName', 'title', 'notes', 'fileUrl', 'createdAt'
+        ]) &&
+        hasRequiredFields(['studentId', 'title', 'fileUrl', 'createdAt']) &&
+        data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+        isValidOptionalString('studentName', 0, 128) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        isValidOptionalString('notes', 0, 2000) &&
+        isValidUrl(data.fileUrl) &&
+        data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. Users
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid) &&
+        isValidUser(request.resource.data, uid) &&
+        (
+          request.resource.data.role in ['student', 'consultant'] ||
+          (isBootstrapAdmin() && request.resource.data.role == 'admin')
+        ) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidUser(request.resource.data, uid) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (isOwner(uid) && (
+            request.resource.data.role == resource.data.role ||
+            (isBootstrapAdmin() && request.resource.data.role == 'admin')
+          )) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 2. Consultants
+    match /consultants/{consultantId} {
+      allow read: if resource.data.approvalStatus == 'approved' ||
+        isOwner(consultantId) ||
+        isAdmin();
+      allow create: if isValidConsultant(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (isOwner(consultantId) &&
+           request.resource.data.userId == request.auth.uid &&
+           request.resource.data.approvalStatus == 'pending' &&
+           request.resource.data.isActive == false &&
+           request.resource.data.reviewCount == 0 &&
+           request.resource.data.totalSessions == 0 &&
+           request.resource.data.createdAt == request.time) ||
+          isAdmin()
+        );
+      allow update: if isValidConsultant(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        (
+          (isOwner(consultantId) &&
+           areImmutableFieldsUnchanged([
+             'userId', 'approvalStatus', 'isActive',
+             'rating', 'reviewCount', 'totalSessions', 'createdAt'
+           ])) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 3. Services
+    match /services/{serviceId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidService(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 4. Availability
+    match /availability/{slotDocId} {
+      allow read: if true;
+      allow create: if isValidAvailability(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        (isOwner(request.resource.data.consultantId) || isAdmin());
+      allow update: if isValidAvailability(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        areImmutableFieldsUnchanged(['consultantId']) &&
+        (isOwner(resource.data.consultantId) || isAdmin());
+      allow delete: if isOwner(resource.data.consultantId) || isAdmin();
+    }
+
+    // 5. Bookings (Created by Cloud Functions Admin SDK or Admin; deleted strictly by Cloud Functions Admin SDK)
+    match /bookings/{bookingId} {
+      allow read: if isAuthenticated() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.consultantId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAdmin() &&
+        isValidBooking(request.resource.data) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+      allow update: if isAuthenticated() &&
+        isValidBooking(request.resource.data) &&
+        request.resource.data.updatedAt == request.time &&
+        areImmutableFieldsUnchanged([
+          'amount', 'currency', 'studentId', 'studentName', 'studentEmail',
+          'consultantId', 'consultantName', 'serviceId', 'serviceTitle',
+          'duration', 'date', 'timeSlot', 'razorpayOrderId', 'razorpayPaymentId',
+          'createdAt'
+        ]) &&
+        (
+          // Assigned consultant can mark Completed or Confirmed (and attach reportId)
+          (resource.data.consultantId == request.auth.uid &&
+           request.resource.data.status in ['Completed', 'Confirmed'] &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reportId', 'updatedAt'])) ||
+          // Student can request a refund when cancelling
+          (resource.data.studentId == request.auth.uid &&
+           resource.data.status in ['Confirmed', 'Pending Payment'] &&
+           request.resource.data.status == 'Refund Requested' &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'refundReason', 'updatedAt']) &&
+           'refundReason' in request.resource.data) ||
+          // Admin can update booking status
+          isAdmin()
+        );
+    }
+
+    // 6. Payments (Admin SDK writes only)
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.consultantId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // 7. Slot Locks (Cloud Functions Admin SDK only)
+    match /slotLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // 8. Reviews
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        isValidReview(request.resource.data);
+      allow update: if isAdmin() &&
+        isValidReview(request.resource.data) &&
+        areImmutableFieldsUnchanged(['bookingId', 'consultantId', 'studentId', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 9. Notifications
+    match /notifications/{notifId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if request.resource.data.createdAt == request.time && (
+        isValidContactInquiry(request.resource.data) ||
+        (isAdmin() && isValidNotification(request.resource.data)) ||
+        (isConsultantOrAdmin() &&
+         request.resource.data.type == 'material_received' &&
+         request.resource.data.read == false &&
+         isValidNotification(request.resource.data))
+      );
+      allow update: if isAuthenticated() &&
+        isValidNotification(request.resource.data) &&
+        areImmutableFieldsUnchanged(['userId', 'type', 'title', 'message', 'name', 'email', 'subject', 'createdAt']) &&
+        (
+          (resource.data.userId == request.auth.uid &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+           request.resource.data.read == true) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    // 10. Consultation Reports
+    match /consultationReports/{reportId} {
+      allow read: if isAuthenticated() && (
+        resource.data.studentId == request.auth.uid ||
+        resource.data.consultantId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() &&
+        (request.resource.data.consultantId == request.auth.uid || isAdmin()) &&
+        request.resource.data.createdAt == request.time &&
+        isValidConsultationReport(request.resource.data);
+      allow update: if isAuthenticated() &&
+        (resource.data.consultantId == request.auth.uid || isAdmin()) &&
+        areImmutableFieldsUnchanged(['bookingId', 'studentId', 'consultantId', 'createdAt']) &&
+        isValidConsultationReport(request.resource.data);
+      allow delete: if isAuthenticated() && (
+        resource.data.consultantId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // 11. Refund Requests
+    match /refundRequests/{refundId} {
+      allow read: if isAuthenticated() && (
+        resource.data.studentId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.studentId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdAt == request.time &&
+        isValidRefundRequest(request.resource.data);
+      allow update: if isAdmin() &&
+        areImmutableFieldsUnchanged(['bookingId', 'studentId', 'amount', 'reason', 'createdAt']) &&
+        isValidRefundRequest(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 12. Coupons
+    match /coupons/{couponCode} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidCoupon(request.resource.data);
+      allow update: if isAdmin() &&
+        areImmutableFieldsUnchanged(['createdAt']) &&
+        isValidCoupon(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 13. Payouts
+    match /payouts/{payoutId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.consultantId == request.auth.uid);
+      allow create: if isAdmin() && isValidPayout(request.resource.data);
+      allow update: if isAdmin() &&
+        areImmutableFieldsUnchanged(['consultantId', 'createdAt']) &&
+        isValidPayout(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // 14. Student Materials
+    match /studentMaterials/{materialId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.studentId == request.auth.uid);
+      allow create: if isAdmin() &&
+        isValidStudentMaterial(request.resource.data) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isAdmin() &&
+        isValidStudentMaterial(request.resource.data) &&
+        areImmutableFieldsUnchanged(['studentId', 'createdAt']);
+      allow delete: if isAdmin();
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
